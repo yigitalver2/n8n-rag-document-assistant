@@ -1,0 +1,429 @@
+{
+  "name": "PDF Integration Workflow",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "ingest-pdf",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -1296,
+        80
+      ],
+      "id": "f4de1967-9c9f-45ac-a430-c2d22250e9ae",
+      "name": "Webhook",
+      "webhookId": "aeea2c76-212b-4aee-9053-72b20963ed38"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "3c6b0bd4-8a63-4de6-876e-4712c3157508",
+              "leftValue": "={{ $binary.file.fileName }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        -896,
+        80
+      ],
+      "id": "39a8bbfa-18a3-4049-8bd1-c7d3c6a8427e",
+      "name": "validate input",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{\n  \"status\": \"error\",\n  \"message\": \"content field is required\"\n}",
+        "options": {
+          "responseCode": 400
+        }
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        -544,
+        736
+      ],
+      "id": "a3e81005-26af-482c-ad84-a375b448eced",
+      "name": "Error Response"
+    },
+    {
+      "parameters": {
+        "fieldToSplitOut": "chunks",
+        "options": {
+          "includeBinary": false
+        }
+      },
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [
+        752,
+        -448
+      ],
+      "id": "b5171419-0eb0-42ab-bafd-7a7ec0a6c469",
+      "name": "Split Chunks"
+    },
+    {
+      "parameters": {
+        "method": "PUT",
+        "url": "http://qdrant:6333/collections/documents/points",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"points\": [\n    {\n      \"id\": {{ parseInt($('Split Chunks').item.json.chunk_index) }},\n      \"vector\": {{ JSON.stringify($json.data[0].embedding) }},\n      \"payload\": {\n        \"title\": {{ JSON.stringify($('FastAPI Upload PDF').item.json.title) }},\n        \"chunk_index\": {{ $('Split Chunks').item.json.chunk_index }},\n        \"text\": {{ JSON.stringify($('Split Chunks').item.json.text) }}\n      }\n    }\n  ]\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        1280,
+        -448
+      ],
+      "id": "ca0aa7de-fbed-49de-85da-c5e3acec24bd",
+      "name": "Qdrant Upsert"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/embeddings",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBearerAuth",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "model",
+              "value": "text-embedding-3-small"
+            },
+            {
+              "name": "input",
+              "value": "={{ $json.text }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        1024,
+        -448
+      ],
+      "id": "ec29c16e-1b89-460c-86b8-d5c2d925ee59",
+      "name": "OpenAI Embedding",
+      "credentials": {
+        "httpBearerAuth": {
+          "id": "CafXjjVvysEYHo1e",
+          "name": "Bearer Auth account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{\n  \"status\": \"success\",\n  \"message\": \"Document ingested successfully\"\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1568,
+        -448
+      ],
+      "id": "e24681cd-1fee-402d-ae2a-3c9b884f4578",
+      "name": "Success Response"
+    },
+    {
+      "parameters": {
+        "url": "http://qdrant:6333/collections/documents",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        -688,
+        -720
+      ],
+      "id": "10f5e7e2-0e6b-41a9-a069-839d4296f6a5",
+      "name": "Check Collection",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "6e8fc397-2281-4fca-8fc4-a7b268fb6ea4",
+              "leftValue": "={{ $json.error?.message }}",
+              "rightValue": "ok",
+              "operator": {
+                "type": "string",
+                "operation": "empty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        -416,
+        -720
+      ],
+      "id": "0f99d137-9109-4f24-9717-dd20fe1581b8",
+      "name": "Collection Exists?",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "method": "PUT",
+        "url": "http://qdrant:6333/collections/documents",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{\n  \"vectors\": {\n    \"size\": 1536,\n    \"distance\": \"Cosine\"\n  }\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        -160,
+        -32
+      ],
+      "id": "3a6abb04-f3b2-4048-976b-9b6cea28071a",
+      "name": "Create Collection"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://fastapi:8000/upload-pdf",
+        "sendBody": true,
+        "contentType": "multipart-form-data",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "parameterType": "formBinaryData",
+              "name": "file",
+              "inputDataFieldName": "file"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        464,
+        -448
+      ],
+      "id": "368fdce1-a662-489e-9f0f-78cf7086b7a9",
+      "name": "FastAPI Upload PDF"
+    },
+    {
+      "parameters": {
+        "jsCode": "const webhookItem = $('Webhook').first();\n\nreturn [{\n  json: {\n    fileName: webhookItem.binary.file.fileName,\n    mimeType: webhookItem.binary.file.mimeType,\n    data: webhookItem.binary.file.data\n  },\n  binary: webhookItem.binary\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        176,
+        -736
+      ],
+      "id": "756d0437-6ee6-4c5d-be14-f5a8e1edc0bd",
+      "name": "Code in JavaScript"
+    },
+    {
+      "parameters": {
+        "jsCode": "const webhookItem = $('Webhook').first();\n\nconsole.log('Binary keys:', Object.keys(webhookItem.binary || {}));\n\nreturn [{\n  json: webhookItem.json,\n  binary: webhookItem.binary\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        208,
+        -32
+      ],
+      "id": "ee3dbcc7-cfa2-4fe9-8a3e-9f286680c4d5",
+      "name": "Code in JavaScript1"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "validate input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "validate input": {
+      "main": [
+        [
+          {
+            "node": "Check Collection",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Error Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split Chunks": {
+      "main": [
+        [
+          {
+            "node": "OpenAI Embedding",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Embedding": {
+      "main": [
+        [
+          {
+            "node": "Qdrant Upsert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Qdrant Upsert": {
+      "main": [
+        [
+          {
+            "node": "Success Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Collection": {
+      "main": [
+        [
+          {
+            "node": "Collection Exists?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Collection Exists?": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Create Collection",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Collection": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "FastAPI Upload PDF": {
+      "main": [
+        [
+          {
+            "node": "Split Chunks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript": {
+      "main": [
+        [
+          {
+            "node": "FastAPI Upload PDF",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript1": {
+      "main": [
+        [
+          {
+            "node": "FastAPI Upload PDF",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "0a04fae9-6240-47c6-a108-cca62bfe8ab6",
+  "meta": {
+    "instanceId": "ae165d20275e33af56b3343157228e3fe62772667d36ff3a824d621f98a1cfab"
+  },
+  "id": "P72ZaLTRiLFrBurf",
+  "tags": []
+}

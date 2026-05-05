@@ -1,0 +1,380 @@
+{
+  "name": "Document Integration Workflow",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "ingest-document",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -640,
+        80
+      ],
+      "id": "f1675933-7863-4764-8dd4-28bad4097ee2",
+      "name": "Webhook",
+      "webhookId": "17b0e95d-8f4f-4f3d-834d-5a3333d42bad"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "3c6b0bd4-8a63-4de6-876e-4712c3157508",
+              "leftValue": "={{ $json.body.content }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        -400,
+        80
+      ],
+      "id": "88ef1c38-e844-4a4e-b85a-e63a97c15e27",
+      "name": "validate input"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{\n  \"status\": \"error\",\n  \"message\": \"content field is required\"\n}",
+        "options": {
+          "responseCode": 400
+        }
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        80,
+        288
+      ],
+      "id": "4ba86013-f1b5-467e-88e4-54c68956ff3e",
+      "name": "Error Response"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://fastapi:8000/chunk-text",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "title",
+              "value": "={{ $('Webhook').item.json.body.title }}"
+            },
+            {
+              "name": "content",
+              "value": "={{ $('Webhook').item.json.body.content }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        416,
+        -352
+      ],
+      "id": "c3fb8fb4-e789-43c1-9ddf-17e6cfff8830",
+      "name": "FastAPI Chunk Text"
+    },
+    {
+      "parameters": {
+        "fieldToSplitOut": "chunks",
+        "options": {
+          "includeBinary": false
+        }
+      },
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [
+        640,
+        -144
+      ],
+      "id": "4ce7c92d-652a-4d1c-ac41-7dd97eb39919",
+      "name": "Split Chunks"
+    },
+    {
+      "parameters": {
+        "method": "PUT",
+        "url": "http://qdrant:6333/collections/documents/points",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"points\": [\n    {\n      \"id\": {{ parseInt($('Split Chunks').item.json.chunk_index) }},\n      \"vector\": {{ JSON.stringify($json.data[0].embedding) }},\n      \"payload\": {\n        \"title\": \"{{ $('FastAPI Chunk Text').item.json.title }}\",\n        \"chunk_index\": {{ $('Split Chunks').item.json.chunk_index }},\n        \"text\": \"{{ $('Split Chunks').item.json.text }}\"\n      }\n    }\n  ]\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        1040,
+        -144
+      ],
+      "id": "4baa56f8-780e-4e1c-911f-c98ce031c45f",
+      "name": "Qdrant Upsert"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/embeddings",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBearerAuth",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "model",
+              "value": "text-embedding-3-small"
+            },
+            {
+              "name": "input",
+              "value": "={{ $json.text }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        832,
+        64
+      ],
+      "id": "d79d32a5-bc30-4579-a9ae-a5b884a4ee15",
+      "name": "OpenAI Embedding",
+      "credentials": {
+        "httpBearerAuth": {
+          "id": "CafXjjVvysEYHo1e",
+          "name": "Bearer Auth account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{\n  \"status\": \"success\",\n  \"message\": \"Document ingested successfully\"\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1376,
+        80
+      ],
+      "id": "8b967319-bb32-4b2a-af22-dda6610c13fc",
+      "name": "Success Response"
+    },
+    {
+      "parameters": {
+        "url": "http://qdrant:6333/collections/documents",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        -272,
+        -352
+      ],
+      "id": "fcab2661-c08b-43c3-8fd2-2d63410cff60",
+      "name": "Check Collection",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "6e8fc397-2281-4fca-8fc4-a7b268fb6ea4",
+              "leftValue": "={{ $json.error?.message }}",
+              "rightValue": "ok",
+              "operator": {
+                "type": "string",
+                "operation": "empty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        -16,
+        -336
+      ],
+      "id": "68fbdb3f-9f94-48d2-bb69-a5998f3a71a3",
+      "name": "Collection Exists?"
+    },
+    {
+      "parameters": {
+        "method": "PUT",
+        "url": "http://qdrant:6333/collections/documents",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{\n  \"vectors\": {\n    \"size\": 1536,\n    \"distance\": \"Cosine\"\n  }\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        224,
+        -144
+      ],
+      "id": "dbda2084-5492-41fe-a08b-574fbcf1b6c8",
+      "name": "Create Collection"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "validate input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "validate input": {
+      "main": [
+        [
+          {
+            "node": "Check Collection",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Error Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "FastAPI Chunk Text": {
+      "main": [
+        [
+          {
+            "node": "Split Chunks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split Chunks": {
+      "main": [
+        [
+          {
+            "node": "OpenAI Embedding",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Embedding": {
+      "main": [
+        [
+          {
+            "node": "Qdrant Upsert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Qdrant Upsert": {
+      "main": [
+        [
+          {
+            "node": "Success Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Collection": {
+      "main": [
+        [
+          {
+            "node": "Collection Exists?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Collection Exists?": {
+      "main": [
+        [
+          {
+            "node": "FastAPI Chunk Text",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Create Collection",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Collection": {
+      "main": [
+        [
+          {
+            "node": "FastAPI Chunk Text",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "49997172-c68c-4724-a866-e999188b7a88",
+  "meta": {
+    "instanceId": "ae165d20275e33af56b3343157228e3fe62772667d36ff3a824d621f98a1cfab"
+  },
+  "id": "jHBceWb5kHcwKCJC",
+  "tags": []
+}

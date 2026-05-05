@@ -1,0 +1,268 @@
+{
+  "name": "Question Answering Workflow",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "ask-question",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -816,
+        -48
+      ],
+      "id": "833b7c72-6e8f-46e9-b0de-9cd5f5fcdde3",
+      "name": "Webhook",
+      "webhookId": "6cdf411d-b38a-4f86-b1a4-9006601e7f56"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "4f3e55bc-6adc-4bfb-82a1-2de717935ea2",
+              "leftValue": "={{ $json.body.question }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        -336,
+        -48
+      ],
+      "id": "b8f1a66b-dd65-45e8-9792-05d3c13b1559",
+      "name": "validate question"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{\n  \"status\": \"error\",\n  \"message\": \"question field is required\"\n}",
+        "options": {
+          "responseCode": 400
+        }
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        -80,
+        160
+      ],
+      "id": "2b432288-d0bc-4575-93d9-8b19a1fa2692",
+      "name": "Error Response"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/embeddings",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBearerAuth",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "model",
+              "value": "text-embedding-3-small"
+            },
+            {
+              "name": "input",
+              "value": "={{ $json.body.question }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        32,
+        -240
+      ],
+      "id": "4628e6d5-5697-479e-b509-68d3e2597a9c",
+      "name": "OpenAI Embedding",
+      "credentials": {
+        "httpBearerAuth": {
+          "id": "CafXjjVvysEYHo1e",
+          "name": "Bearer Auth account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://qdrant:6333/collections/documents/points/search",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"vector\": {{ JSON.stringify($json.data[0].embedding) }},\n  \"limit\": 3,\n  \"with_payload\": true\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        384,
+        -240
+      ],
+      "id": "a8b4297d-e1ac-410f-93a5-321e8427a468",
+      "name": "Qdrant Search"
+    },
+    {
+      "parameters": {
+        "jsCode": "const data = $input.first().json;\nconst question = $('validate question').first().json.body.question;\n\nconst results = data.result;\n\nconst context = results\n  .map(item => item.payload.text)\n  .join(' ');\n\nconst sources = results.map(item => ({\n  chunk_index: item.payload.chunk_index,\n  text: item.payload.text\n}));\n\nreturn [{\n  json: {\n    question: question,\n    context: context,\n    sources: sources\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        768,
+        -240
+      ],
+      "id": "4e9e7d2b-ab97-441a-93d8-dc2d71052a0b",
+      "name": "Build Context"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/chat/completions",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBearerAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"gpt-4o\",\n  \"messages\": [\n    {\n      \"role\": \"system\",\n      \"content\": \"You are a helpful assistant. Use the provided context to answer the question. Be direct and concise.\"\n    },\n    {\n      \"role\": \"user\",\n      \"content\": {{ JSON.stringify(\"Context: \" + $json.context + \" Question: \" + $json.question) }}\n    }\n  ]\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        976,
+        -240
+      ],
+      "id": "7023a389-f22c-47b8-a719-c1e93add59b7",
+      "name": "OpenAi Chat Completion",
+      "credentials": {
+        "httpBearerAuth": {
+          "id": "CafXjjVvysEYHo1e",
+          "name": "Bearer Auth account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={\n  \"answer\": \"{{ $('OpenAi Chat Completion').item.json.choices[0].message.content }}\",\n  \"sources\": {{ JSON.stringify($('Build Context').item.json.sources) }}\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1184,
+        -240
+      ],
+      "id": "466ee85d-e2aa-4afa-8376-3d1c5cd7bcea",
+      "name": "Success Response"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "validate question",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "validate question": {
+      "main": [
+        [
+          {
+            "node": "OpenAI Embedding",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Error Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Embedding": {
+      "main": [
+        [
+          {
+            "node": "Qdrant Search",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Qdrant Search": {
+      "main": [
+        [
+          {
+            "node": "Build Context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Context": {
+      "main": [
+        [
+          {
+            "node": "OpenAi Chat Completion",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAi Chat Completion": {
+      "main": [
+        [
+          {
+            "node": "Success Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "5f1f4cc6-0b37-402b-862f-bd34849c4f35",
+  "meta": {
+    "instanceId": "ae165d20275e33af56b3343157228e3fe62772667d36ff3a824d621f98a1cfab"
+  },
+  "id": "q8KUftoPRG0uvpWO",
+  "tags": []
+}
